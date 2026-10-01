@@ -27,6 +27,8 @@ class InputEventMonitor {
 
     @AppStorage(SettingsDefaults.Key.mouseUpdateDuration) private var mouseUpdateDuration: Double =
         SettingsDefaults.mouseUpdateDuration
+    @AppStorage(SettingsDefaults.Key.acceptRemoteInput) private var acceptRemoteInput: Bool =
+        SettingsDefaults.acceptRemoteInput
 
     private let logger = Logger(
         subsystem: "dev.travisxu.OpenMissionControl", category: "InputEventMonitor")
@@ -41,6 +43,7 @@ class InputEventMonitor {
 
     fileprivate var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var remoteInputEnabledForTap: Bool?
     private var consumedMouseButtons: Set<CGMouseButton> = []
 
     // MARK: - Move Monitoring (NSEvent)
@@ -64,7 +67,7 @@ class InputEventMonitor {
         isMonitoring = true
         lastMoveEventTimestamp = 0
 
-        if eventTap == nil { startInputMonitoring() }
+        updateEventTap()
         startMoveMonitoring()
 
         logger.info("Input event monitoring started.")
@@ -82,6 +85,15 @@ class InputEventMonitor {
         logger.info("Input event monitoring stopped.")
     }
 
+    func updateEventTap() {
+        guard isMonitoring, consumedMouseButtons.isEmpty,
+            remoteInputEnabledForTap != acceptRemoteInput
+        else { return }
+
+        stopInputMonitoring()
+        startInputMonitoring()
+    }
+
     // MARK: - Private: Input Monitoring
 
     private func startInputMonitoring() {
@@ -93,17 +105,26 @@ class InputEventMonitor {
             | (1 << CGEventType.rightMouseDragged.rawValue)
             | (1 << CGEventType.otherMouseDragged.rawValue) | (1 << CGEventType.keyDown.rawValue)
 
-        guard
-            let tap = CGEvent.tapCreate(
-                tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+        let remoteInputEnabled = acceptRemoteInput
+        let tapLocations: [CGEventTapLocation] = remoteInputEnabled
+            ? [.cgAnnotatedSessionEventTap, .cgSessionEventTap, .cghidEventTap]
+            : [.cghidEventTap]
+        var createdTap: CFMachPort?
+        for location in tapLocations {
+            createdTap = CGEvent.tapCreate(
+                tap: location, place: .headInsertEventTap, options: .defaultTap,
                 eventsOfInterest: eventMask, callback: inputEventMonitorCallback, userInfo: nil)
-        else {
+            if createdTap != nil { break }
+        }
+
+        guard let tap = createdTap else {
             logger.error(
                 "Failed to create input event tap. Please grant Accessibility permissions.")
             return
         }
 
         eventTap = tap
+        remoteInputEnabledForTap = remoteInputEnabled
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
 
         if let source = runLoopSource {
@@ -123,6 +144,7 @@ class InputEventMonitor {
         }
 
         eventTap = nil
+        remoteInputEnabledForTap = nil
         runLoopSource = nil
         logger.info("Input event tap stopped.")
     }
@@ -168,13 +190,19 @@ class InputEventMonitor {
         let wasConsumed = consumedMouseButtons.remove(button) != nil
         if isMonitoring {
             clickHandler?(location, button, wasConsumed)
-        } else if wasConsumed, consumedMouseButtons.isEmpty {
-            // Let the callback discard this release before disabling the tap.
+        }
+
+        if wasConsumed, consumedMouseButtons.isEmpty,
+            !isMonitoring || remoteInputEnabledForTap != acceptRemoteInput
+        {
+            // Let the callback discard this release before disabling or replacing the tap.
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isMonitoring, self.consumedMouseButtons.isEmpty else {
-                    return
+                guard let self, self.consumedMouseButtons.isEmpty else { return }
+                if self.isMonitoring {
+                    self.updateEventTap()
+                } else {
+                    self.stopInputMonitoring()
                 }
-                self.stopInputMonitoring()
             }
         }
         return wasConsumed

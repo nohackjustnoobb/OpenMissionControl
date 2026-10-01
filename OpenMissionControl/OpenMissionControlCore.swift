@@ -76,6 +76,12 @@ final class OpenMissionControlCore: ObservableObject {
         SettingsDefaults.rightClickAction
     @AppStorage(SettingsDefaults.Key.middleClickAction) private var middleClickAction:
         WindowAction = SettingsDefaults.middleClickAction
+    @AppStorage(SettingsDefaults.Key.acceptRemoteInput) private var acceptRemoteInput: Bool =
+        SettingsDefaults.acceptRemoteInput
+
+    private var cursorPollTimer: Timer?
+    private var lastActionTimestamp: TimeInterval = 0
+    private var lastActionKey: String = ""
     private var activeMouseButtons: Set<CGMouseButton> = []
     private var isMouseEventActive: Bool { !activeMouseButtons.isEmpty }
 
@@ -167,6 +173,34 @@ final class OpenMissionControlCore: ObservableObject {
         if state.isActive { showOverlay() } else { hideOverlay() }
     }
 
+    func remoteInputSettingDidChange() {
+        InputEventMonitor.shared.updateEventTap()
+        updateCursorPolling()
+    }
+
+    private func updateCursorPolling() {
+        guard acceptRemoteInput, windowFetchTimer != nil else {
+            stopCursorPolling()
+            return
+        }
+        guard cursorPollTimer == nil else { return }
+
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
+            guard let self, self.isOverlayShown, !self.isMouseEventActive,
+                let mouseLocation = CGEvent(source: nil)?.location
+            else { return }
+
+            self.updateOverlay(at: mouseLocation)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cursorPollTimer = timer
+    }
+
+    private func stopCursorPolling() {
+        cursorPollTimer?.invalidate()
+        cursorPollTimer = nil
+    }
+
     // MARK: - Active Space Change Handling
 
     @objc private func activeSpaceDidChange() {
@@ -183,7 +217,7 @@ final class OpenMissionControlCore: ObservableObject {
         at location: CGPoint, with button: CGMouseButton, wasConsumed: Bool
     ) {
         let wasButtonDown = activeMouseButtons.remove(button) != nil
-        guard wasButtonDown, isOverlayShown else { return }
+        guard wasButtonDown, canHandleWindowInput else { return }
 
         if let rect = overlayRect, rect.contains(location) {
             if button == .left, wasConsumed { handleOverlayClick(at: location) }
@@ -191,7 +225,9 @@ final class OpenMissionControlCore: ObservableObject {
         }
 
         if wasConsumed {
-            guard let window = hoveredWindow else { return }
+            guard let window = hoveredWindow ?? remoteWindowUnderMouse(at: location) else {
+                return
+            }
             switch button { case .right:
                 performWindowAction(window: window, action: rightClickAction, instigator: .mouse)
                 case .center:
@@ -223,20 +259,27 @@ final class OpenMissionControlCore: ObservableObject {
             isOverlayHovered = false
         }
 
-        guard isOverlayShown else { return false }
+        guard canHandleWindowInput else { return false }
         if overlayRect?.contains(location) == true { return button == .left }
-        guard hoveredWindow != nil else { return false }
 
-        switch button { case .right: return rightClickAction != .none case .center:
-            return middleClickAction != .none
-            default: return false
+        let action: WindowAction
+        switch button {
+        case .right: action = rightClickAction
+        case .center: action = middleClickAction
+        default: return false
         }
+        guard action != .none else { return false }
+
+        return hoveredWindow != nil || remoteWindowUnderMouse(at: location) != nil
     }
 
     // MARK: - Key Event Handling
 
     private func handleKeyPress(flags: CGEventFlags, keyCode: CGKeyCode) -> Bool {
-        guard isOverlayShown else { return true }
+        guard canHandleWindowInput else { return true }
+
+        let mouseLocation = CGEvent(source: nil)?.location
+        let targetWindow = hoveredWindow ?? mouseLocation.flatMap(remoteWindowUnderMouse(at:))
 
         let isReturnKey =
             keyCode == KeyboardKey.return.rawValue || keyCode == KeyboardKey.keypadEnter.rawValue
@@ -245,39 +288,63 @@ final class OpenMissionControlCore: ObservableObject {
             || flags.contains(.maskAlternate) || flags.contains(.maskShift)
 
         if shortcutActivateWindow, isReturnKey, !hasActionModifier {
-            if let window = hoveredWindow { activateHoveredWindow(window) }
+            if let window = targetWindow { activateHoveredWindow(window) }
             return false
         }
 
-        guard let window = hoveredWindow else { return true }
+        guard let window = targetWindow else { return true }
 
         // Check for Command key
         guard flags.contains(.maskCommand) else { return true }
 
-        switch KeyboardKey(rawValue: keyCode) { case .q:
+        switch KeyboardKey(rawValue: keyCode) {
+        case .q:
             if shortcutQuit {
                 performWindowAction(window: window, action: .quit, instigator: .keyboard)
                 return false
             }
-            case .w:
-                if shortcutClose {
-                    performWindowAction(window: window, action: .close, instigator: .keyboard)
-                    return false
-                }
-            case .m:
-                if shortcutMinimize {
-                    performWindowAction(window: window, action: .minimize, instigator: .keyboard)
-                    return false
-                }
-            case .f:
-                if shortcutMaximize {
-                    performWindowAction(window: window, action: .zoom, instigator: .keyboard)
-                    return false
-                }
-            default: break
+        case .w:
+            if shortcutClose {
+                performWindowAction(window: window, action: .close, instigator: .keyboard)
+                return false
+            }
+        case .m:
+            if shortcutMinimize {
+                performWindowAction(window: window, action: .minimize, instigator: .keyboard)
+                return false
+            }
+        case .f:
+            if shortcutMaximize {
+                performWindowAction(window: window, action: .zoom, instigator: .keyboard)
+                return false
+            }
+        default: break
         }
 
         return true
+    }
+
+    private var canHandleWindowInput: Bool {
+        isOverlayShown
+            || (acceptRemoteInput && isMissionControlSurfaceVisible
+                && MissionControlMonitor.shared.currentState.isActive)
+    }
+
+    private func remoteWindowUnderMouse(at location: CGPoint) -> [String: Any]? {
+        guard acceptRemoteInput else { return nil }
+
+        for windowInfo in windows {
+            guard let boundsDict = windowInfo[kCGWindowBounds as String] as? [String: CGFloat],
+                let x = boundsDict["X"], let y = boundsDict["Y"],
+                let width = boundsDict["Width"], let height = boundsDict["Height"]
+            else { continue }
+
+            let windowFrame = CGRect(x: x, y: y, width: width, height: height)
+            if windowFrame.contains(location) {
+                return windowInfo
+            }
+        }
+        return nil
     }
 
     private func activateHoveredWindow(_ window: [String: Any]) {
@@ -288,15 +355,17 @@ final class OpenMissionControlCore: ObservableObject {
 
         hideOverlay(keepInputMonitoring: true)
 
-        let source = CGEventSource(stateID: .hidSystemState)
+        let tapLocation: CGEventTapLocation = acceptRemoteInput ? .cgSessionEventTap : .cghidEventTap
+        let stateID: CGEventSourceStateID = acceptRemoteInput ? .combinedSessionState : .hidSystemState
+        let source = CGEventSource(stateID: stateID)
         let mouseDown = CGEvent(
             mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: location,
             mouseButton: .left)
         let mouseUp = CGEvent(
             mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: location,
             mouseButton: .left)
-        mouseDown?.post(tap: .cghidEventTap)
-        mouseUp?.post(tap: .cghidEventTap)
+        mouseDown?.post(tap: tapLocation)
+        mouseUp?.post(tap: tapLocation)
     }
 
     // MARK: - Window Fetching
@@ -477,23 +546,64 @@ final class OpenMissionControlCore: ObservableObject {
     private func performWindowAction(
         window: [String: Any], action: WindowAction, instigator: Instigator
     ) {
+        if acceptRemoteInput, let windowID = window[kCGWindowNumber as String] as? CGWindowID {
+            let currentUptime = ProcessInfo.processInfo.systemUptime
+            let key = "\(windowID)_\(action.rawValue)"
+            if key == lastActionKey && currentUptime - lastActionTimestamp < 0.25 {
+                logger.debug("Debouncing duplicate window action for \(key)")
+                return
+            }
+            lastActionKey = key
+            lastActionTimestamp = currentUptime
+        }
+
         let windowName = window[kCGWindowName as String] as? String ?? ""
 
-        switch action { case .quit:
+        switch action {
+        case .quit:
             logger.info("\(instigator.displayName) Quit triggered on window: \(windowName)")
             quitApplication(window: window)
-            case .minimize:
-                logger.info("\(instigator.displayName) Minimize triggered on window: \(windowName)")
-                performOSWindowAction(window: window, action: kAXMinimizeButtonAttribute)
-            case .zoom:
-                logger.info("\(instigator.displayName) Maximize triggered on window: \(windowName)")
-                _ = CoreDockSendNotification("com.apple.expose.awake" as CFString, 0)
-                hideOverlay(keepInputMonitoring: true)
-                performOSWindowAction(window: window, action: kAXZoomButtonAttribute)
-            case .close:
-                logger.info("\(instigator.displayName) Close triggered on window: \(windowName)")
-                performOSWindowAction(window: window, action: kAXCloseButtonAttribute)
-            default: break
+        case .minimize:
+            logger.info("\(instigator.displayName) Minimize triggered on window: \(windowName)")
+            performOSWindowAction(window: window, action: kAXMinimizeButtonAttribute)
+        case .zoom:
+            logger.info("\(instigator.displayName) Maximize triggered on window: \(windowName)")
+            _ = CoreDockSendNotification("com.apple.expose.awake" as CFString, 0)
+            hideOverlay(keepInputMonitoring: true)
+            performOSWindowAction(window: window, action: kAXZoomButtonAttribute)
+            return
+        case .close:
+            logger.info("\(instigator.displayName) Close triggered on window: \(windowName)")
+            performOSWindowAction(window: window, action: kAXCloseButtonAttribute)
+        case .none: return
+        }
+
+        if acceptRemoteInput {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.windowFetchTimer != nil else { return }
+                self.refreshOverlayAfterWindowFetch()
+            }
+        }
+    }
+
+    private func findActionElement(in window: AXUIElement, for action: String) -> AXUIElement? {
+        if let direct = try? window.attribute(action, AXUIElement.self) {
+            return direct
+        }
+
+        guard acceptRemoteInput else { return nil }
+
+        let subroleName: String
+        switch action {
+        case kAXCloseButtonAttribute: subroleName = "AXCloseButton"
+        case kAXMinimizeButtonAttribute: subroleName = "AXMinimizeButton"
+        case kAXZoomButtonAttribute: subroleName = "AXFullScreenButton"
+        default: return nil
+        }
+
+        let children = try? window.attribute(kAXChildrenAttribute as String, [AXUIElement].self)
+        return children?.first { child in
+            (try? child.attribute(kAXSubroleAttribute as String, String.self)) == subroleName
         }
     }
 
@@ -512,7 +622,7 @@ final class OpenMissionControlCore: ObservableObject {
         for axWindow in windows {
             if let axWindowId = try? axWindow.cgWindowId(), axWindowId == windowID {
                 do {
-                    if let button = try? axWindow.attribute(action, AXUIElement.self) {
+                    if let button = findActionElement(in: axWindow, for: action) {
                         try button.performAction(kAXPressAction)
                         logger.info(
                             "Performed \(action) on window with PID \(pid) and WindowID \(windowID)"
@@ -560,6 +670,7 @@ final class OpenMissionControlCore: ObservableObject {
         }
 
         InputEventMonitor.shared.start()
+        updateCursorPolling()
         refreshOverlayAfterWindowFetch()
     }
 
@@ -611,6 +722,7 @@ final class OpenMissionControlCore: ObservableObject {
         activeMouseButtons.removeAll()
         windowFetchTimer?.invalidate()
         windowFetchTimer = nil
+        stopCursorPolling()
         InputEventMonitor.shared.stop()
     }
 
