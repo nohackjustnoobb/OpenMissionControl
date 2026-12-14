@@ -278,13 +278,13 @@ struct SettingsView: View {
                         SettingsDivider()
 
                         SettingToggleRow(
-                            icon: .system("display.2"),
-                            title: "Accept Remote Input",
-                            subtitle: "Allows remote tools (Screen Sharing, VNC, Jump Desktop) to trigger controls.",
+                            icon: .system("display.2"), title: "Accept Remote Input",
+                            subtitle:
+                                "Allows remote tools (Screen Sharing, VNC, Jump Desktop) to trigger controls.",
                             isOn: $acceptRemoteInput
                         )
                         .onChange(of: acceptRemoteInput) { _ in
-                            OpenMissionControlCore.shared.remoteInputSettingDidChange()
+                            InputEventMonitor.shared.applyRemoteInputSetting()
                         }
 
                         SettingsDivider()
