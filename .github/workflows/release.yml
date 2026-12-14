@@ -65,7 +65,7 @@ jobs:
           path: "build/Build/Products/Release/Open Mission Control.app"
 
       - name: Upload Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             OpenMissionControl.dmg

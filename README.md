@@ -43,7 +43,7 @@ sudo xattr -rd com.apple.quarantine /Applications/Open\ Mission\ Control.app
 
 ### Updates
 
-The first release with Sparkle must be installed through Homebrew or GitHub Releases. After that, use **Check for Updates…** from the menu bar or **Settings → About**.
+Sparkle updates are available in version 1.2.0 and later. You can then use **Check for Updates…** from the menu bar or **Settings → About**. If you’re using an earlier version, install the latest release through Homebrew or GitHub Releases.
 
 ### First-Time Setup
 
