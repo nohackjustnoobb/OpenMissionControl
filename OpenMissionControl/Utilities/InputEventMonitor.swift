@@ -27,6 +27,8 @@ class InputEventMonitor {
 
     @AppStorage(SettingsDefaults.Key.mouseUpdateDuration) private var mouseUpdateDuration: Double =
         SettingsDefaults.mouseUpdateDuration
+    @AppStorage(SettingsDefaults.Key.acceptRemoteInput) private var acceptRemoteInput: Bool =
+        SettingsDefaults.acceptRemoteInput
 
     private let logger = Logger(
         subsystem: "dev.travisxu.OpenMissionControl", category: "InputEventMonitor")
@@ -41,12 +43,15 @@ class InputEventMonitor {
 
     fileprivate var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private var remoteInputEnabledForTap: Bool?
     private var consumedMouseButtons: Set<CGMouseButton> = []
 
-    // MARK: - Move Monitoring (NSEvent)
+    // MARK: - Move Monitoring
 
     private var mouseMoveMonitor: Any?
+    private var cursorPollTimer: Timer?
     private var lastMoveEventTimestamp: TimeInterval = 0
+    private var lastReportedMouseLocation: CGPoint?
 
     // MARK: - Public Interface
 
@@ -64,7 +69,7 @@ class InputEventMonitor {
         isMonitoring = true
         lastMoveEventTimestamp = 0
 
-        if eventTap == nil { startInputMonitoring() }
+        applyRemoteInputSetting()
         startMoveMonitoring()
 
         logger.info("Input event monitoring started.")
@@ -75,14 +80,31 @@ class InputEventMonitor {
 
         isMonitoring = false
         stopMoveMonitoring()
+        stopCursorPolling()
         // Keep the tap alive until it has consumed the releases for any captured presses.
         if consumedMouseButtons.isEmpty { stopInputMonitoring() }
         lastMoveEventTimestamp = 0
+        lastReportedMouseLocation = nil
 
         logger.info("Input event monitoring stopped.")
     }
 
+    func applyRemoteInputSetting() {
+        updateEventTap()
+
+        if isMonitoring, acceptRemoteInput { startCursorPolling() } else { stopCursorPolling() }
+    }
+
     // MARK: - Private: Input Monitoring
+
+    private func updateEventTap() {
+        guard isMonitoring, consumedMouseButtons.isEmpty,
+            remoteInputEnabledForTap != acceptRemoteInput
+        else { return }
+
+        stopInputMonitoring()
+        startInputMonitoring()
+    }
 
     private func startInputMonitoring() {
         let eventMask: CGEventMask =
@@ -93,17 +115,26 @@ class InputEventMonitor {
             | (1 << CGEventType.rightMouseDragged.rawValue)
             | (1 << CGEventType.otherMouseDragged.rawValue) | (1 << CGEventType.keyDown.rawValue)
 
-        guard
-            let tap = CGEvent.tapCreate(
-                tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+        let remoteInputEnabled = acceptRemoteInput
+        let tapLocations: [CGEventTapLocation] =
+            remoteInputEnabled
+            ? [.cgAnnotatedSessionEventTap, .cgSessionEventTap, .cghidEventTap] : [.cghidEventTap]
+        var createdTap: CFMachPort?
+        for location in tapLocations {
+            createdTap = CGEvent.tapCreate(
+                tap: location, place: .headInsertEventTap, options: .defaultTap,
                 eventsOfInterest: eventMask, callback: inputEventMonitorCallback, userInfo: nil)
-        else {
+            if createdTap != nil { break }
+        }
+
+        guard let tap = createdTap else {
             logger.error(
                 "Failed to create input event tap. Please grant Accessibility permissions.")
             return
         }
 
         eventTap = tap
+        remoteInputEnabledForTap = remoteInputEnabled
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
 
         if let source = runLoopSource {
@@ -123,6 +154,7 @@ class InputEventMonitor {
         }
 
         eventTap = nil
+        remoteInputEnabledForTap = nil
         runLoopSource = nil
         logger.info("Input event tap stopped.")
     }
@@ -154,6 +186,22 @@ class InputEventMonitor {
         logger.info("Mouse move event monitor stopped.")
     }
 
+    private func startCursorPolling() {
+        guard cursorPollTimer == nil else { return }
+
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
+            guard let location = CGEvent(source: nil)?.location else { return }
+            self?.reportMove(to: location)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cursorPollTimer = timer
+    }
+
+    private func stopCursorPolling() {
+        cursorPollTimer?.invalidate()
+        cursorPollTimer = nil
+    }
+
     // MARK: - Private Helpers
 
     // Mouse event handlers return true when the event should be consumed.
@@ -167,14 +215,18 @@ class InputEventMonitor {
     fileprivate func handleMouseUp(at location: CGPoint, with button: CGMouseButton) -> Bool {
         let wasConsumed = consumedMouseButtons.remove(button) != nil
         if isMonitoring {
+            // The overlay may need to refresh after a drag ends at the last reported position.
+            lastReportedMouseLocation = nil
             clickHandler?(location, button, wasConsumed)
-        } else if wasConsumed, consumedMouseButtons.isEmpty {
-            // Let the callback discard this release before disabling the tap.
+        }
+
+        if wasConsumed, consumedMouseButtons.isEmpty,
+            !isMonitoring || remoteInputEnabledForTap != acceptRemoteInput
+        {
+            // Let the callback discard this release before disabling or replacing the tap.
             DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isMonitoring, self.consumedMouseButtons.isEmpty else {
-                    return
-                }
-                self.stopInputMonitoring()
+                guard let self, self.consumedMouseButtons.isEmpty else { return }
+                if self.isMonitoring { self.updateEventTap() } else { self.stopInputMonitoring() }
             }
         }
         return wasConsumed
@@ -192,6 +244,13 @@ class InputEventMonitor {
         else { return }
 
         lastMoveEventTimestamp = timestamp
+        reportMove(to: location)
+    }
+
+    private func reportMove(to location: CGPoint) {
+        guard isMonitoring, lastReportedMouseLocation != location else { return }
+
+        lastReportedMouseLocation = location
         moveHandler?(location)
     }
 

@@ -76,6 +76,9 @@ final class OpenMissionControlCore: ObservableObject {
         SettingsDefaults.rightClickAction
     @AppStorage(SettingsDefaults.Key.middleClickAction) private var middleClickAction:
         WindowAction = SettingsDefaults.middleClickAction
+    @AppStorage(SettingsDefaults.Key.acceptRemoteInput) private var acceptRemoteInput: Bool =
+        SettingsDefaults.acceptRemoteInput
+
     private var activeMouseButtons: Set<CGMouseButton> = []
     private var isMouseEventActive: Bool { !activeMouseButtons.isEmpty }
 
@@ -288,15 +291,19 @@ final class OpenMissionControlCore: ObservableObject {
 
         hideOverlay(keepInputMonitoring: true)
 
-        let source = CGEventSource(stateID: .hidSystemState)
+        let tapLocation: CGEventTapLocation =
+            acceptRemoteInput ? .cgSessionEventTap : .cghidEventTap
+        let stateID: CGEventSourceStateID =
+            acceptRemoteInput ? .combinedSessionState : .hidSystemState
+        let source = CGEventSource(stateID: stateID)
         let mouseDown = CGEvent(
             mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: location,
             mouseButton: .left)
         let mouseUp = CGEvent(
             mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: location,
             mouseButton: .left)
-        mouseDown?.post(tap: .cghidEventTap)
-        mouseUp?.post(tap: .cghidEventTap)
+        mouseDown?.post(tap: tapLocation)
+        mouseUp?.post(tap: tapLocation)
     }
 
     // MARK: - Window Fetching
