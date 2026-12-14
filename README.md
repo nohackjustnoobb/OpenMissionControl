@@ -41,6 +41,10 @@ brew install --cask nohackjustnoobb/tap/openmissioncontrol
 sudo xattr -rd com.apple.quarantine /Applications/Open\ Mission\ Control.app
 ```
 
+### Updates
+
+The first release with Sparkle must be installed through Homebrew or GitHub Releases. After that, use **Check for Updates…** from the menu bar or **Settings → About**.
+
 ### First-Time Setup
 
 1. Open the app and grant permission under **Device Control and Data Access** on macOS 27, or **Accessibility** on earlier macOS versions, when prompted in System Settings.

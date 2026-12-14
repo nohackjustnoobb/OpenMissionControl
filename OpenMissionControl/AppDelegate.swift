@@ -7,14 +7,22 @@
 
 import AppKit
 import Foundation
+import Sparkle
 
 @MainActor class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var userDefaultsObserver: NSObjectProtocol?
     private let openSettingsOnLaunch: Bool
+    private let updaterController: SPUStandardUpdaterController?
 
     init(openSettingsOnLaunch: Bool = false) {
         self.openSettingsOnLaunch = openSettingsOnLaunch
+        #if DEBUG
+            updaterController = nil
+        #else
+            updaterController = SPUStandardUpdaterController(
+                startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+        #endif
         super.init()
     }
 
@@ -26,12 +34,13 @@ import Foundation
         OpenMissionControlCore.shared.start()
         observeUserDefaults()
         setupStatusItem()
+        updaterController?.startUpdater()
 
-        if openSettingsOnLaunch { SettingsViewManager.shared.showSettings() }
+        if openSettingsOnLaunch { openSettings() }
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        SettingsViewManager.shared.showSettings()
+        openSettings()
         return false
     }
 
@@ -71,6 +80,15 @@ import Foundation
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        if let updaterController {
+            let updateItem = NSMenuItem(
+                title: "Check for Updates…",
+                action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                keyEquivalent: "")
+            updateItem.target = updaterController
+            menu.addItem(updateItem)
+        }
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit", action: #selector(quitApp), keyEquivalent: "q")
@@ -93,7 +111,9 @@ import Foundation
         statusItem?.isVisible = showMenuBarIcon
     }
 
-    @objc private func openSettings() { SettingsViewManager.shared.showSettings() }
+    @objc private func openSettings() {
+        SettingsViewManager.shared.showSettings(updater: updaterController?.updater)
+    }
 
     @objc private func quitApp() { NSApplication.shared.terminate(nil) }
 }

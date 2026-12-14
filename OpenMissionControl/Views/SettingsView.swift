@@ -8,6 +8,7 @@
 import ApplicationServices
 import Combine
 import OSLog
+import Sparkle
 import SwiftUI
 
 // MARK: - Icon color gradient builders
@@ -187,6 +188,9 @@ private enum SettingsTab: Hashable {
 // MARK: - Main Settings View
 
 struct SettingsView: View {
+    let updater: SPUUpdater?
+
+    @State private var canCheckForUpdates = false
     @AppStorage(SettingsDefaults.Key.showMenuBarIcon) private var showMenuBarIcon: Bool =
         SettingsDefaults.showMenuBarIcon
     @AppStorage(SettingsDefaults.Key.showQuitButton) private var showQuitButton: Bool =
@@ -431,6 +435,18 @@ struct SettingsView: View {
                             .font(.system(size: 12)).foregroundColor(.blue)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12)
+
+                        if let updater {
+                            SettingsDivider()
+
+                            Button("Check for Updates…") { updater.checkForUpdates() }
+                                .disabled(!canCheckForUpdates)
+                                .onReceive(updater.publisher(for: \.canCheckForUpdates)) {
+                                    canCheckForUpdates = $0
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14).padding(.vertical, 12)
+                        }
                     }
                 }
             }

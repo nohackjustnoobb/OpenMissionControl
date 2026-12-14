@@ -23,41 +23,37 @@ if ! git diff --quiet -- "$project"; then
     exit 1
 fi
 
-# Format all Swift files selected for this commit in one parallel invocation.
-# Refuse to format a file with unstaged changes so the formatter cannot stage
-# unrelated edits.
-staged_swift_files="$(git diff --cached --name-only --diff-filter=ACMR -- '*.swift')"
-if [ -n "$staged_swift_files" ]; then
-    echo "$staged_swift_files" | while IFS= read -r file; do
-        [ -n "$file" ] || continue
-        if ! git diff --quiet -- "$file"; then
-            echo "pre-commit: $file has unstaged changes." >&2
+# Reuse the same NUL-delimited paths for validation, formatting, and staging.
+staged_swift_files="$(mktemp "${TMPDIR:-/tmp}/mankai-staged-swift.XXXXXX")"
+trap 'rm -f "$staged_swift_files"' EXIT
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.swift' > "$staged_swift_files"
+
+if [ -s "$staged_swift_files" ]; then
+    # Formatting and staging a partially staged file would include unstaged edits.
+    xargs -0 sh -c '
+        if ! git --literal-pathspecs diff --quiet -- "$@"; then
+            echo "pre-commit: staged Swift files have unstaged changes:" >&2
+            git --literal-pathspecs diff --name-only -- "$@" >&2
             echo "Stage or stash them before committing." >&2
-            exit 1
+            exit 255
         fi
-    done
+    ' sh < "$staged_swift_files"
 
+    set -- xcrun swift-format format --in-place -p
     if [ -f "$swift_format_config" ]; then
-        git diff --cached --name-only --diff-filter=ACMR -z -- '*.swift' |
-            xargs -0 xcrun swift-format format \
-                --in-place \
-                -p \
-                --configuration "$swift_format_config"
-    else
-        git diff --cached --name-only --diff-filter=ACMR -z -- '*.swift' |
-            xargs -0 xcrun swift-format format --in-place -p
+        set -- "$@" --configuration "$swift_format_config"
     fi
+    xargs -0 "$@" -- < "$staged_swift_files"
 
-    echo "$staged_swift_files" | while IFS= read -r file; do
-        [ -n "$file" ] || continue
-        git add -- "$file"
-    done
+    # Take the index lock once for all formatted files.
+    git --literal-pathspecs add --pathspec-from-file="$staged_swift_files" --pathspec-file-nul
 fi
 
 # agvtool updates CURRENT_PROJECT_VERSION for every target in the project.
 xcrun agvtool next-version -all
 
-# Update tracked paths only so Git does not accidentally add other files from
-# the .xcodeproj directory.
+# The parent .xcodeproj directory is ignored, but project.pbxproj is already a
+# tracked file. Update tracked paths only so Git does not reject the ignored
+# parent directory.
 git add --update -- "$project"
 echo "pre-commit: formatted staged Swift files and incremented the build number"

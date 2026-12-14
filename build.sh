@@ -12,10 +12,12 @@ fi
 
 echo "Building OpenMissionControl..."
 rm -rf build
-xcodebuild -project OpenMissionControl.xcodeproj -scheme OpenMissionControl -configuration Release -derivedDataPath ./build build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+xcodebuild -project OpenMissionControl.xcodeproj -scheme OpenMissionControl \
+    -configuration Release -derivedDataPath ./build -disableAutomaticPackageResolution build
 
 echo "Renaming app..."
 mv "build/Build/Products/Release/OpenMissionControl.app" "build/Build/Products/Release/Open Mission Control.app"
+codesign --verify --deep --strict "build/Build/Products/Release/Open Mission Control.app"
 
 echo "Creating DMG..."
 npx create-dmg "build/Build/Products/Release/Open Mission Control.app" --no-version-in-filename --overwrite --no-code-sign -y

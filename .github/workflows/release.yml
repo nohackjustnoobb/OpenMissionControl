@@ -30,6 +30,34 @@ jobs:
           chmod +x build.sh
           ./build.sh
 
+      - name: Generate signed Sparkle appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$SPARKLE_PRIVATE_KEY" ]]; then
+            echo "::error::Set the SPARKLE_PRIVATE_KEY repository secret before publishing a release."
+            exit 1
+          fi
+
+          sparkle_tools=build/SourcePackages/artifacts/sparkle/Sparkle/bin
+          appcast_dir=build/appcast
+          mkdir -p "$appcast_dir"
+          cp OpenMissionControl.dmg "$appcast_dir/"
+
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sparkle_tools/generate_appcast" \
+            --ed-key-file - --maximum-deltas 0 \
+            --download-url-prefix "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            --full-release-notes-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases" \
+            "$appcast_dir"
+
+          appcast="$appcast_dir/appcast.xml"
+          signature=$(xmllint --xpath 'string(/rss/channel/item/enclosure/@*[local-name()="edSignature"])' "$appcast")
+          if [[ -z "$signature" ]]; then
+            echo "::error::The DMG has no EdDSA signature. Check that SPARKLE_PRIVATE_KEY matches SUPublicEDKey."
+            exit 1
+          fi
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$sparkle_tools/sign_update" --ed-key-file - --verify "$appcast"
+
       - name: Upload .app Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -39,7 +67,11 @@ jobs:
       - name: Upload Release
         uses: softprops/action-gh-release@v2
         with:
-          files: "*.dmg" # Automatically grabs the output DMG
+          files: |
+            OpenMissionControl.dmg
+            build/appcast/appcast.xml
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

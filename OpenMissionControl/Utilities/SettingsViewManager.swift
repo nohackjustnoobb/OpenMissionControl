@@ -7,6 +7,7 @@
 
 import AppKit
 import Combine
+import Sparkle
 import SwiftUI
 
 class SettingsViewManager: NSObject, ObservableObject {
@@ -14,9 +15,9 @@ class SettingsViewManager: NSObject, ObservableObject {
 
     private var settingsWindowController: NSWindowController?
 
-    func showSettings() {
+    func showSettings(updater: SPUUpdater?) {
         if settingsWindowController == nil {
-            let settingsView = SettingsView()
+            let settingsView = SettingsView(updater: updater)
             let hostingController = NSHostingController(rootView: settingsView)
 
             let window = NSWindow(
