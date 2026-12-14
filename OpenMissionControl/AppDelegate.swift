@@ -73,13 +73,6 @@ import Sparkle
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
-        menu.addItem(.separator())
-
-        let settingsItem = NSMenuItem(
-            title: "Settings", action: #selector(openSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
         if let updaterController {
             let updateItem = NSMenuItem(
                 title: "Check for Updates…",
@@ -88,6 +81,13 @@ import Sparkle
             updateItem.target = updaterController
             menu.addItem(updateItem)
         }
+
+        menu.addItem(.separator())
+
+        let settingsItem = NSMenuItem(
+            title: "Settings", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 

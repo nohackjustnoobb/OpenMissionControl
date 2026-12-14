@@ -109,7 +109,7 @@ struct SettingToggleRow: View {
 
             Spacer()
 
-            Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
     }
@@ -191,6 +191,7 @@ struct SettingsView: View {
     let updater: SPUUpdater?
 
     @State private var canCheckForUpdates = false
+    @State private var automaticallyChecksForUpdates = false
     @AppStorage(SettingsDefaults.Key.showMenuBarIcon) private var showMenuBarIcon: Bool =
         SettingsDefaults.showMenuBarIcon
     @AppStorage(SettingsDefaults.Key.showQuitButton) private var showQuitButton: Bool =
@@ -404,7 +405,7 @@ struct SettingsView: View {
                     sectionHeader("About")
                     SettingsCard {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(
                                     Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String
                                         ?? "Open Mission Control"
@@ -418,6 +419,14 @@ struct SettingsView: View {
                                 {
                                     Text("Version \(version) (\(build))").font(.system(size: 11))
                                         .foregroundStyle(.secondary)
+                                }
+
+                                if let updater {
+                                    Button("Check for Updates…") { updater.checkForUpdates() }
+                                        .controlSize(.small).disabled(!canCheckForUpdates)
+                                        .onReceive(updater.publisher(for: \.canCheckForUpdates)) {
+                                            canCheckForUpdates = $0
+                                        }
                                 }
                             }
 
@@ -439,13 +448,15 @@ struct SettingsView: View {
                         if let updater {
                             SettingsDivider()
 
-                            Button("Check for Updates…") { updater.checkForUpdates() }
-                                .disabled(!canCheckForUpdates)
-                                .onReceive(updater.publisher(for: \.canCheckForUpdates)) {
-                                    canCheckForUpdates = $0
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14).padding(.vertical, 12)
+                            SettingToggleRow(
+                                title: "Automatically check for updates",
+                                isOn: Binding(
+                                    get: { automaticallyChecksForUpdates },
+                                    set: { updater.automaticallyChecksForUpdates = $0 })
+                            )
+                            .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) {
+                                automaticallyChecksForUpdates = $0
+                            }
                         }
                     }
                 }
