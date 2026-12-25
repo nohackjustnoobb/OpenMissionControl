@@ -75,3 +75,59 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate Homebrew tap configuration
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$HOMEBREW_TAP_REPO" ]]; then
+            echo "::error::Set the HOMEBREW_TAP_REPO repository variable (e.g. owner/homebrew-tap) before publishing a release."
+            exit 1
+          fi
+          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
+            echo "::error::Set the HOMEBREW_TAP_TOKEN repository secret before publishing a release."
+            exit 1
+          fi
+
+      - name: Checkout Homebrew tap
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.HOMEBREW_TAP_REPO }}
+          path: homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Update Homebrew cask
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha256="$(shasum -a 256 OpenMissionControl.dmg | awk '{print $1}')"
+          cask_file="homebrew-tap/Casks/openmissioncontrol.rb"
+
+          if [[ ! -f "$cask_file" ]]; then
+            echo "::error::Expected cask file not found at $cask_file."
+            exit 1
+          fi
+
+          VERSION="$version" SHA256="$sha256" CASK_FILE="$cask_file" ruby -e '
+            path = ENV.fetch("CASK_FILE")
+            content = File.read(path)
+            v_ok = content.sub!(/^(\s*version\s+")[^"]+(")/) { "#{$1}#{ENV.fetch("VERSION")}#{$2}" }
+            s_ok = content.sub!(/^(\s*sha256\s+")[^"]+(")/) { "#{$1}#{ENV.fetch("SHA256")}#{$2}" }
+            abort("::error::Failed to update version or sha256 in #{path}.") unless v_ok && s_ok
+            File.write(path, content)
+          '
+
+          cd homebrew-tap
+          if git diff --quiet -- Casks/openmissioncontrol.rb; then
+            echo "Homebrew cask is already up to date."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/openmissioncontrol.rb
+          git commit -m "Update openmissioncontrol to ${version}"
+          git push
