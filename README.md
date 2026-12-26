@@ -47,7 +47,7 @@ Sparkle updates are available in version 1.2.0 and later. You can then use **Che
 
 ### First-Time Setup
 
-1. Open the app and grant permission under **Device Control and Data Access** on macOS 27, or **Accessibility** on earlier macOS versions, when prompted in System Settings.
+1. Open the app and grant permission under **System & App Protection Override** on macOS 27.3 and later, **Device Control and Data Access** on macOS 27.0–27.2, or **Accessibility** on earlier macOS versions, when prompted in System Settings.
 2. _Note: Sometimes an app restart is needed for it to function properly._
 
 ### Developer Note
@@ -65,7 +65,7 @@ git config core.hooksPath .githooks
 If Open Mission Control asks you to grant permission after an update even though System Settings shows it as enabled, remove the existing entry and grant access again.
 
 1. Quit Open Mission Control.
-2. In System Settings, open **Device Control and Data Access** on macOS 27 or **Accessibility** on earlier versions. Select **Open Mission Control** and remove it from the list.
+2. In System Settings, open **System & App Protection Override** on macOS 27.3 and later, **Device Control and Data Access** on macOS 27.0–27.2, or **Accessibility** on earlier versions. Select **Open Mission Control** and remove it from the list.
 3. Reopen Open Mission Control and follow the prompt to grant permission again. If needed, open the app's settings and click **Grant** under **Permissions**.
 
 ## Credits
